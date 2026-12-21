@@ -1,9 +1,14 @@
+include "router";
 # Independently validated old/new policies. Quarantine covers their union.
 def nets: if .schema==1 then [{lan_if,sources}] else .networks end;
 def restore($program;$lines): {op:"restore",program:$program,stdin:(($lines|join("\n"))+"\n")};
 def hook($operation;$program;$parent;$chain): {op:$operation,program:$program,table:"filter",parent:$parent,chain:$chain};
 .[0] as $old | .[1] as $new |
 [$old,$new|nets[] as $n|$n.sources[]|{lan_if:$n.lan_if,source:.}]|unique as $union |
+(if ($old|router_selected) or ($new|router_selected) then
+    if $mode=="remove" or ($mode=="trial" and ($new|router_selected)) then output_remove("TXNO")
+    else output_filters("TXNO";$peer;$bootstrap) end
+ else [] end) +
 if $mode=="remove" then [
     hook("detach";"iptables";"FORWARD";"TTM4_TXN"),hook("detach";"iptables";"INPUT";"TTM4_TXNI"),
     hook("detach";"ip6tables";"FORWARD";"TTM6_TXN"),hook("detach";"ip6tables";"INPUT";"TTM6_TXNI")]

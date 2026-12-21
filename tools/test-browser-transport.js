@@ -14,6 +14,7 @@ endpoint.password='synthetic-browser-秘密-😀'; endpoint.username='synthetic-
     const context=await browser.newContext({ignoreHTTPSErrors:true});
     const page=await context.newPage(), errors=[], commands=[];
     const state={...fixture,timestamp:Math.floor(Date.now()/1000),revision:'0',endpoint:{configured:false,exclusions:[]},operations:[]};
+    let failPolicy=false;
     let transfer={state:'idle'}, keys, parts=[], plain=[], saved, stale=false, loseCommitReply=true;
     page.on('pageerror',e=>errors.push(String(e)));
     await context.route('**/*',async route=>{
@@ -42,12 +43,27 @@ endpoint.password='synthetic-browser-秘密-😀'; endpoint.username='synthetic-
                 assert.equal(transfer.next,transfer.blocks*6);
                 const request=JSON.parse(Buffer.concat(plain).toString());
                 if(stale) state.operations=[{id:match[1],state:'failed',code:'revision_conflict',action:request.kind,revision:'other'}];
+                else if (request.kind==='policy') {
+                    assert.equal(request.revision,state.revision);
+                    assert.equal(request.data.include_router,true);
+                    assert.deepEqual(request.data.networks.map(n=>[n.lan_if,n.sources]),[['br1',['192.168.51.0/24']]]);
+                    assert.deepEqual(request.data.ports.map(p=>p.interface),['eth1']);
+                    state.policy=request.data;
+                    state.revision='1122334455667788';
+                    state.transaction={id:match[1],kind:'policy',phase:failPolicy?'recovering':'trial',remaining_seconds:180};
+                    state.operations=[{id:match[1],action:'policy',state:failPolicy?'failed':'succeeded',code:failPolicy?'apply_failed':'confirmation_required',revision:state.revision}];
+                }
                 else { assert.equal(request.revision,state.revision);
                     if(request.kind==='exclusions' || request.kind==='endpoint_settings') { assert.deepEqual(Object.keys(request.data).sort(),request.kind==='exclusions'?['exclusions']:['anti_dpi','mtu','protocol']); saved={...saved,...request.data}; }
                     else saved=request.data;
                     state.endpoint={configured:true,exclusions:saved.exclusions||[],settings:{protocol:saved.protocol,mtu:saved.mtu,anti_dpi:saved.anti_dpi}}; state.revision=state.revision==='0'?'abcdef0123456789':'fedcba9876543210'; state.operations=[{id:match[1],state:'succeeded',code:'saved',action:request.kind,revision:state.revision}]; }
                 transfer={state:'idle'};
                 if (loseCommitReply) { loseCommitReply=false; await route.abort('failed'); return; }
+            } else if((match=command.match(/^start_ttm_rollback_([a-f0-9]{16})$/))) {
+                assert.equal(match[1],state.transaction.id);
+                state.transaction=null;
+                state.policy=fixture.policy;
+                state.revision='2233445566778899';
             } else if((match=command.match(/^start_ttm_do_([a-f0-9]{16})_start$/))) {
                 state.operations=[{id:match[1],state:'failed',code:'policy_missing',action:'start',revision:state.revision}];
             } else if(!command.startsWith('start_ttm_abort_')) throw new Error('Unexpected event');
@@ -76,6 +92,7 @@ endpoint.password='synthetic-browser-秘密-😀'; endpoint.username='synthetic-
         await page.getByRole('tab',{name:'Подключение',exact:true}).click();
         await page.locator('#ttm-replace-connection').evaluate(panel=>panel.open=true);
         assert.equal(await page.locator('#ttm-password').inputValue(),'');
+        await page.locator('#ttm-bulk-toggle').click();
         await page.locator('#ttm-exclusion-domains').fill('example.org');
         await page.locator('#ttm-exclusion-networks').fill('198.51.100.0/24');
         await page.waitForTimeout(5500); // polling must preserve the unsaved exclusion draft
@@ -111,8 +128,47 @@ endpoint.password='synthetic-browser-秘密-😀'; endpoint.username='synthetic-
         await page.getByRole('button',{name:'Подключить',exact:true}).click();
         await page.waitForFunction(()=>document.getElementById('ttm-message').textContent.includes('Выберите сети'),{},{timeout:30000});
         assert.equal(await page.locator('#ttm-message').getAttribute('class'),'ttm-error');
+        // Exercise the real policy form and event protocol with a simulated router.
+        stale=false;
+        Object.assign(state,{enabled:true,process_running:true,interface_up:true,state:'tun_ready_unverified'});
+        state.endpoint.exclusions=[];
+        await page.reload();
+        await page.getByRole('tab',{name:/^Сети/}).click();
+        const confirm=page.locator('#ttm-confirm'), rollback=page.locator('#ttm-rollback');
+        const router=page.locator('#ttm-include-router'), port=page.locator('#ttm-ports input[value="eth1"]');
+        for (failPolicy of [false,true]) {
+            await router.check();
+            await port.check();
+            await page.locator('#ttm-save').click();
+            await page.waitForFunction(()=>!document.getElementById('ttm-transaction').hidden && !document.getElementById('ttm-rollback').disabled,null,{timeout:60000});
+            assert.equal(await router.isDisabled(),true);
+            assert.equal(await page.locator('#ttm-conflict').isVisible(),false);
+            assert.match(await page.locator('#ttm-changes').innerText(),/Сам роутер/);
+            assert.match(await page.locator('#ttm-changes').innerText(),/LAN 4/);
+            if (!failPolicy) {
+                assert.equal(await confirm.isEnabled(),true);
+                assert.match(await page.locator('#ttm-time-left').innerText(),/^(03:00|02:5\d)$/);
+                state.transaction.remaining_seconds=0;
+                await page.evaluate(()=>window.done_validating());
+                await page.locator('#ttm-confirm').waitFor({state:'hidden'});
+                assert.equal(await confirm.isDisabled(),true);
+                assert.equal(await page.locator('#ttm-time-left').innerText(),'00:00');
+            } else {
+                assert.equal(await confirm.isVisible(),false);
+                assert.equal(await page.locator('#ttm-recovery-details').isVisible(),true);
+                assert.match(await page.locator('#ttm-transaction-state').innerText(),/Блокировки сохранены/);
+                assert.equal(await page.locator('#ttm-message').innerText(),'');
+            }
+            await rollback.click();
+            await page.waitForFunction(()=>document.getElementById('ttm-transaction').hidden && !document.getElementById('ttm-policy-fields').disabled);
+            assert.equal(await router.isChecked(),false);
+            assert.equal(await port.isChecked(),false);
+            assert.equal(await page.locator('#ttm-conflict').isVisible(),false);
+            assert.equal(await page.locator('#ttm-policy-bar').isVisible(),false);
+        }
+        assert.equal(commands.filter(cmd=>cmd.startsWith('start_ttm_rollback_')).length,2);
         assert.deepEqual(errors,[]);
         assert.ok(!(JSON.stringify(state)+JSON.stringify(commands)).includes(endpoint.password));
-        console.log('PASS: HTTPS browser file import → encrypted native events → acknowledged save; no plaintext credentials in form/status; successful save clears secrets; exclusions-only save and reload preserve credentials/DNS; stale revision preserves input and shows failure. startup policy error is actionable. Merlin HTTP/authentication NOT TESTED.');
+        console.log('PASS: HTTPS browser file import → encrypted native events → acknowledged save; no plaintext credentials in form/status; successful save clears secrets; exclusions-only save and reload preserve credentials/DNS; stale revision preserves input and shows failure. startup error, trial expiry and failed migration rollback with independent router, LAN and guest selection. Merlin HTTP/authentication NOT TESTED.');
     } finally { await context.close(); await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

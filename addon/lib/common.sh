@@ -1,7 +1,7 @@
 #!/bin/sh
 # Filesystem overrides are for offline development, never for live networking.
 export PATH="/opt/bin:/opt/sbin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
-TT_VERSION=0.3.1-alpha.19
+TT_VERSION=0.3.1-alpha.29
 TT_ROOT=${TT_ROOT:-}
 TT_CONFIG="$TT_ROOT/jffs/addons/trusttunnel/config"
 TT_RUN="$TT_ROOT/tmp/trusttunnel"
@@ -35,6 +35,7 @@ tt_lock() {
     flock -w 20 9 || { tt_error 'controller is busy'; return 1; }
     # A queued action must not resurrect files after a completed purge.
     [ -f "$TT_BASE/trusttunnel.sh" ] || { tt_error 'controller was uninstalled'; return 1; }
+    if type tt_profile_recover >/dev/null 2>&1; then tt_profile_recover || return 1; fi
 }
 tt_live() {
     [ -z "$TT_ROOT" ] || { tt_error 'live actions are prohibited with TT_ROOT'; return 1; }

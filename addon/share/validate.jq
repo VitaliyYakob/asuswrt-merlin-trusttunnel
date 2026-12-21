@@ -79,8 +79,11 @@ def networks: if .schema==1 then [{lan_if,sources}] else .networks end;
 def policy:
   require(type=="object"; "policy: expected an object") |
   require(.schema==1 or .schema==2 or .schema==3 or .schema==4; "policy: unsupported schema") |
-  require((keys - (if .schema==1 then ["schema","lan_if","sources","dns_ipv4","block_ipv6_bridge","table","priority"] elif .schema==2 then ["schema","networks","dns_ipv4","block_ipv6_bridge","table","priority"] elif .schema==4 then ["schema","networks","local_access","ports","block_ipv6_bridge","table","priority"] else ["schema","networks","block_ipv6_bridge","table","priority"] end)|length)==0; "policy: unknown field") |
-  require((networks|type)=="array" and ((networks|length)>=1 or (.schema==4 and ((.ports//[])|length)>0)) and (networks|length)<=16; "policy: choose 1..16 bridges") |
+  require((keys - (if .schema==1 then ["schema","lan_if","sources","dns_ipv4","block_ipv6_bridge","table","priority"] elif .schema==2 then ["schema","networks","dns_ipv4","block_ipv6_bridge","table","priority"] elif .schema==4 then ["schema","networks","local_access","ports","router_only","include_router","block_ipv6_bridge","table","priority"] else ["schema","networks","block_ipv6_bridge","table","priority"] end)|length)==0; "policy: unknown field") |
+  require((has("include_router")|not) or (.include_router==true and (has("router_only")|not)); "policy: invalid router selection") |
+  # Accept the previous router-only export without changing its meaning.
+  require((has("router_only")|not) or (.router_only==true and .networks==[] and (.ports//[])==[] and .local_access==[]); "policy: router mode is exclusive") |
+  require((networks|type)=="array" and (.include_router==true or .router_only==true or (networks|length)>=1 or (.schema==4 and ((.ports//[])|length)>0)) and (networks|length)<=16; "policy: choose 1..16 bridges") |
   require(all(networks[]; network | true); "policy: invalid network") |
   require(([networks[].lan_if]|unique|length)==(networks|length); "policy: duplicate bridge") |
   require(([networks[].sources|length]|add//0)<=32; "policy: at most 32 source rules across all bridges") |
@@ -103,7 +106,9 @@ def policy:
     require(.dns_ipv4|ipv4; "policy: invalid legacy DNS IPv4") |
     require((.dns_ipv4|split(".")|map(tonumber)) as $o | $o[0]>0 and $o[0]<224 and $o[0]!=127 and $o[0]!=10 and ($o[0]!=172 or $o[1]<16 or $o[1]>31) and ($o[0]!=192 or $o[1]!=168) and ($o[0]!=100 or $o[1]<64 or $o[1]>127) and ($o[0]!=169 or $o[1]!=254); "policy: unusable legacy DNS destination")
   else . end) |
-  require(.block_ipv6_bridge==true; "policy: bridge-wide IPv6 block must be explicitly acknowledged") |
+  ((networks|length)>0 or ((.ports//[])|length)>0) as $clients |
+  require($clients or .local_access==[]; "policy: local access requires selected clients") |
+  require(.block_ipv6_bridge==$clients; "policy: bridge-wide IPv6 block must be explicitly acknowledged") |
   require(.table==871 and .priority==17100; "policy: alpha reserves table 871 and priorities 17100..17131") |
   .;
 if $kind=="endpoint" then endpoint elif $kind=="policy" then policy else error("unknown validation kind") end

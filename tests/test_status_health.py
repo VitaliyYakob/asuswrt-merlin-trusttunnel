@@ -40,6 +40,36 @@ export PATH
         with (self.path / 'tmp/trusttunnel/control.lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
+    def test_command_queue_exposes_only_fixed_states(self):
+        task = self.path / 'proc/123'
+        task.mkdir(parents=True)
+        for command, state, expected in [('', 'D', 'idle'), ('start_samba', 'S', 'busy'),
+                                         ('start_samba', 'D', 'samba_wait'),
+                                         ('other-private-data', 'D', 'busy')]:
+            (task / 'stat').write_text(f'123 (write_smb_conf) {state} 1')
+            self.mock('nvram', 'printf "%s" "' + command + '"')
+            result = self.execute('''
+. "$TT_BASE/lib/diagnostics.sh"
+pidof() { echo 123; }
+tt_nvram_get() { nvram get "$1"; }
+tt_firmware_queue
+''')
+            self.assertEqual(result.stdout.strip(), expected, result.stderr)
+            self.assertNotIn('private-data', result.stderr)
+
+    def test_update_ack_precedes_fetch_and_keeps_old_sample_time(self):
+        result = self.execute('''
+mkdir -p "$TT_PUBLIC"
+echo '{"timestamp":123,"operations":[],"extra":"kept"}' >"$TT_RUN/status.json"
+tt_update_check() {
+    jq -e '.timestamp==123 and .extra=="kept" and .operations[0].state=="running" and
+      .operations[0].action=="check_updates" and .operations[0].id=="0123456789abcdef"' "$TT_PUBLIC/status.json"
+}
+tt_lock && tt_wire_dispatch ttm_do_0123456789abcdef_check_updates &&
+jq -e '.state=="succeeded"' "$TT_RUN/operations/0123456789abcdef.json"
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_hung_nvram_is_killed_partial_output_discarded_and_circuit_opens(self):
         self.mock('nvram', '''printf 'call\n' >>"$TT_TEST_DIR/calls"
 [ ! -e /dev/fd/9 ] || exit 98

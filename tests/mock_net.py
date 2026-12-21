@@ -37,16 +37,17 @@ def filter_command(program,table,items):
     if command=='-S':return 0 if key in state['chains'] else 1
     body=items[2:]
     if command=='-I':body=items[3:]
-    values=state['chains'].setdefault(key,[])
-    if command=='-C':return 0 if body in values else 1
+    if command=='-C':return 0 if body in state['chains'].get(key,[]) else 1
     if command=='-D':
+        values=state['chains'].get(key,[])
         if body not in values:return 1
         values.remove(body);return 0
+    values=state['chains'].setdefault(key,[])
     if command=='-I':values.insert(0,body);return 0
     if command=='-A':values.append(body);return 0
     return 2
 
-if os.environ.get('TT_MOCK_FAIL') and os.environ['TT_MOCK_FAIL'] in name+' '+' '.join(args):done(9)
+if os.environ.get('TT_MOCK_FAIL') and os.environ['TT_MOCK_FAIL'] in name+' '+' '.join(args)+'\n'+stdin:done(9)
 if name=='fc':
     done(0 if len(args)==3 and args[:2]==['flush','--if'] else 2)
 if name.endswith('-restore'):

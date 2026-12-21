@@ -107,7 +107,8 @@ class PackageTests(unittest.TestCase):
             shutil.copytree(ROOT / directory, clone / directory)
         for name in ('VERSION', 'LICENSE', 'install.sh', 'uninstall.sh'):
             shutil.copy2(ROOT / name, clone / name)
-        for name in ('endpoint.json', 'client.toml', 'private.key'):
+        for name in ('endpoint.json', 'profiles.json', 'old-profiles.json', 'new-profiles.json',
+                     'profile-commit.json', 'client.toml', 'private.key'):
             file = clone / 'addon' / name
             file.write_text('synthetic test; never a credential')
             with self.assertRaises(ValueError):

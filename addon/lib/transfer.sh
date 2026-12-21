@@ -62,7 +62,9 @@ tt_wire_dispatch() {
                 pause) tt_pause || TT_WIRE_RESULT=$?;;
                 restart) tt_stop_process && tt_start || TT_WIRE_RESULT=$?;;
                 disable) tt_disable || TT_WIRE_RESULT=$?;;
-                check_updates) tt_update_check || TT_WIRE_RESULT=$?;;
+                check_updates)
+                    tt_publish_lookup_started || :
+                    tt_update_check || TT_WIRE_RESULT=$?;;
                 channel_stable) tt_update_channel stable || TT_WIRE_RESULT=$?;;
                 channel_nightly) tt_update_channel nightly || TT_WIRE_RESULT=$?;;
                 update_client) tt_update_install "$TT_WIRE_CANDIDATE" "$TT_WIRE_MODE" || TT_WIRE_RESULT=$?;;
@@ -76,7 +78,7 @@ tt_wire_dispatch() {
                 else tt_operation_write succeeded completed; fi
             else
                 case "$TT_FAILURE_CODE" in
-                    endpoint_missing|policy_missing|client_missing|forwarding_disabled|dns_missing|dns_conflict|network_changed|offload_unavailable|offload_flush_failed|tun_unavailable|missing_dependency) TT_WIRE_CODE=$TT_FAILURE_CODE;;
+                    router_unavailable|endpoint_missing|policy_missing|client_missing|forwarding_disabled|dns_missing|dns_conflict|network_changed|offload_unavailable|offload_flush_failed|tun_unavailable|missing_dependency) TT_WIRE_CODE=$TT_FAILURE_CODE;;
                     *) case "$TT_WIRE_ACTION" in update_client) TT_WIRE_CODE=update_failed;; check_updates) TT_WIRE_CODE=update_check_failed;; *) TT_WIRE_CODE=action_failed;; esac;;
                 esac
                 tt_operation_write failed "$TT_WIRE_CODE"

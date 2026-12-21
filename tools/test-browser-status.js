@@ -57,7 +57,8 @@ const document = html.replace(/window\.TTM_PREVIEW=.*?;<\/script>/s, '</script>'
         await page.evaluate(() => window.done_validating());
         await page.waitForFunction(() => document.getElementById('ttm-auto-traffic').textContent.includes('Нет свежего наблюдения'));
         assert.equal(await page.locator('#ttm-traffic-check, #ttm-traffic-checked-at, #ttm-traffic-freshness').count(),0);
-        await page.getByText('Дополнительные действия',{exact:true}).click();
+        await page.getByRole('tab',{name:'Диагностика'}).click();
+        await page.locator('#ttm-technical > summary').click();
         assert.equal(await page.getByRole('button',{name:'Проверить трафик',exact:true}).count(),0);
         assert.ok(!(await page.locator('#ttm-guard').innerText()).includes('маршрут проверены'));
         state.traffic_observation={checked_at:Math.floor(Date.now()/1000),state:'traffic_observed',

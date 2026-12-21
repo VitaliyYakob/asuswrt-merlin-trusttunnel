@@ -1,3 +1,4 @@
+include "router";
 # Produces a declarative command plan. Never shell-evaluate its contents.
 def cmd($a): {op:"command",argv:$a};
 def remove($a): {op:"remove",argv:$a};
@@ -13,7 +14,11 @@ def restore($program;$lines): {op:"restore",program:$program,stdin:(($lines|join
 (if .schema==1 then . + {networks:[{lan_if,sources}]} | del(.lan_if,.sources) else . end) as $p |
 ($p.ports//[]) as $ports |
 [$p.networks[] as $network | $network.sources[] | {source:.,interface:$network.lan_if}] as $rules |
-if $action=="guard" then [
+($p|router_selected) as $router |
+(($rules|length)>0 or ($ports|length)>0) as $clients |
+if $action=="guard" then
+  (if $router then router_guard($peer;$bootstrap) else [] end) +
+  (if $clients then [
   restore("ip6tables-restore"; ["*filter",":TTM6_FWD - [0:0]",":TTM6_IN - [0:0]","-F TTM6_FWD","-F TTM6_IN"] +
     (if ($ports|length)>0 then ["-A TTM6_FWD -m mark --mark 0x10000000/0x10000000 -j SKIPLOG","-A TTM6_FWD -m mark --mark 0x10000000/0x10000000 -j REJECT",
       "-A TTM6_IN -m mark --mark 0x10000000/0x10000000 -p udp --dport 53 -j REJECT","-A TTM6_IN -m mark --mark 0x10000000/0x10000000 -p tcp --dport 53 -j REJECT"] else [] end) +
@@ -45,23 +50,24 @@ if $action=="guard" then [
     [$rules[] | "-A TTM4_DNS -i \(.interface) -s \(.source) -p udp --dport 53 -j DNAT --to-destination \($dns_transit):53",
       "-A TTM4_DNS -i \(.interface) -s \(.source) -p tcp --dport 53 -j DNAT --to-destination \($dns_transit):53"] +
     [$rules|map(.source)|unique[] | "-A TTM4_SNAT -s \(.) -o tt0 -j MASQUERADE"] + ["COMMIT"]),
-  jump("iptables";"nat";"PREROUTING";"TTM4_DNS"), jump("iptables";"nat";"POSTROUTING";"TTM4_SNAT"),
-  cmd(["ip","-4","route","replace","prohibit","default","table",($p.table|tostring),"metric","32760"])
-] + (if ($ports|length)>0 then [
+  jump("iptables";"nat";"PREROUTING";"TTM4_DNS"), jump("iptables";"nat";"POSTROUTING";"TTM4_SNAT")
+] + (if $router then [] else [cmd(["ip","-4","route","replace","prohibit","default","table",($p.table|tostring),"metric","32760"])] end) + (if ($ports|length)>0 then [
   restore("iptables-restore";["*mangle",":TTM4_PORT - [0:0]","-F TTM4_PORT","-A TTM4_PORT -m mark --mark 0x10000000/0x10000000 -j CONNMARK --save-mark --nfmask 0x10000000 --ctmask 0x10000000","COMMIT"]),
   jump("iptables";"mangle";"PREROUTING";"TTM4_PORT"),
   {op:"port-rule",action:"add"}
 ] else [] end) + [$p.local_access[]? | cmd(["ip","-4","route","replace",.destination,"dev",.lan_if,"scope","link","table",($p.table|tostring),"metric","20"])] +
-    [$rules|to_entries[] | {op:"rule",priority:($p.priority+.key),source:.value.source,interface:.value.interface,table:$p.table}] + [{op:"flush-flows",interfaces:([$p.networks[].lan_if]|unique)}]
+    [$rules|to_entries[] | {op:"rule",priority:($p.priority+.key),source:.value.source,interface:.value.interface,table:$p.table}] + [{op:"flush-flows",interfaces:([$p.networks[].lan_if]|unique)}] else [] end)
 elif $action=="up" then [cmd(["ip","-4","route","replace","default","dev","tt0","table",($p.table|tostring),"metric","10"])]
 elif $action=="down" then [remove(["ip","-4","route","del","default","dev","tt0","table",($p.table|tostring),"metric","10"])]
 elif $action=="disarm" then
+  (if $clients then
   (if ($ports|length)>0 then [{op:"port-rule",action:"del"},detach("iptables";"mangle";"PREROUTING";"TTM4_PORT"),{op:"port-clean"}] else [] end) +
   [$rules|to_entries[] | remove(["ip","-4","rule","del","pref",($p.priority+.key|tostring),"from",.value.source,"iif",.value.interface,"lookup",($p.table|tostring)])] +
-  [$p.local_access[]? | remove(["ip","-4","route","del",.destination,"dev",.lan_if,"scope","link","table",($p.table|tostring),"metric","20"])] + [
+  [$p.local_access[]? | remove(["ip","-4","route","del",.destination,"dev",.lan_if,"scope","link","table",($p.table|tostring),"metric","20"])] + (if $router then [] else [
   remove(["ip","-4","route","del","default","dev","tt0","table",($p.table|tostring),"metric","10"]),
-  remove(["ip","-4","route","del","prohibit","default","table",($p.table|tostring),"metric","32760"]),
+  remove(["ip","-4","route","del","prohibit","default","table",($p.table|tostring),"metric","32760"])] end) + [
   detach("iptables";"nat";"PREROUTING";"TTM4_DNS"),detach("iptables";"nat";"POSTROUTING";"TTM4_SNAT"),
   detach("iptables";"filter";"FORWARD";"TTM4_FWD"),
-  detach("ip6tables";"filter";"FORWARD";"TTM6_FWD"),detach("ip6tables";"filter";"INPUT";"TTM6_IN")]
+  detach("ip6tables";"filter";"FORWARD";"TTM6_FWD"),detach("ip6tables";"filter";"INPUT";"TTM6_IN")] else [] end) +
+  (if $router then router_disarm else [] end)
 else error("unknown network action") end

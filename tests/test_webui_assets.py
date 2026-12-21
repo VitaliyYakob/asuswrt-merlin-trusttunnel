@@ -48,6 +48,21 @@ TT_BASE="$TT_TEST_BASE"
         self.assertNotEqual(self.run_body('tt_publish_ui_assets').returncode, 0)
         self.assertEqual(victim.read_text(), 'keep')
 
+    def test_retirement_keeps_active_and_unowned_styles(self):
+        old = self.public / 'trusttunnel.0.3.1-alpha.25.css'
+        old.write_bytes((ROOT / 'addon/web/trusttunnel.css').read_bytes())
+        other = self.public / 'trusttunnel.9.9.9.css'
+        other.write_text('foreign')
+        link = self.public / 'trusttunnel.0.2.0.css'
+        link.symlink_to(other)
+        result = self.run_body('tt_publish_ui_assets && tt_retire_ui_styles')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(old.exists())
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(other.read_text(), 'foreign')
+        version = (ROOT / 'VERSION').read_text().strip()
+        self.assertTrue((self.public / f'trusttunnel.{version}.css').is_file())
+
     def test_removal_cleans_marked_stylesheets_only(self):
         css = (ROOT / 'addon/web/trusttunnel.css').read_text()
         owned = [self.public / 'trusttunnel.0.3.1-alpha.9.css', self.public / 'trusttunnel.0.3.1-alpha.10.css']

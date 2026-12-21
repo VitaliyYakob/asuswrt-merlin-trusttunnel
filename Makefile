@@ -35,3 +35,4 @@ browser-test: preview
 	node tools/test-browser-controls.js
 	node tools/test-browser-ux.js
 	node tools/test-browser-ports.js
+	node tools/test-browser-profiles.js

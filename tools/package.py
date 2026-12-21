@@ -24,7 +24,8 @@ blocked = {'.git', '__pycache__', '.lab-root', 'dist', 'build', 'Template', 'bac
 allowed = {'addon', 'docs', 'examples', 'tests', 'tools', 'preview', 'packaging', '.github'}
 root_files = {'AGENTS.md','README.md','CONTRIBUTING.md','CHANGELOG.md','LICENSE','VERSION','Makefile','install.sh','install-online.sh','build-ipk.sh','uninstall.sh','.gitignore','.gitleaks.toml'}
 files = sorted(p for p in root.rglob('*') if p.is_file() and not p.is_symlink() and (p.relative_to(root).parts[0] in allowed or (len(p.relative_to(root).parts)==1 and p.name in root_files)) and not any(part in blocked for part in p.relative_to(root).parts)
-               and p.name not in {'endpoint.json', 'client.toml', 'trusttunnel-endpoint.json', 'trusttunnel-policy.json', '.DS_Store'}
+               and p.name not in {'endpoint.json', 'profiles.json', 'profile-commit.json', 'old-profiles.json',
+                                  'new-profiles.json', 'client.toml', 'trusttunnel-endpoint.json', 'trusttunnel-policy.json', '.DS_Store'}
                and p.suffix not in {'.pyc', '.key', '.pem', '.previous'}
                and not (p.parent.name == 'preview' and p.suffix == '.png'))
 with zipfile.ZipFile(out / f'{name}.zip', 'w', zipfile.ZIP_DEFLATED) as archive:

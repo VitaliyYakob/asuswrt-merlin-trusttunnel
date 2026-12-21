@@ -21,7 +21,7 @@ tt_update_get_channel() {
 tt_update_fetch() {
     # Explicit TLS, deadlines and download limit; never pipe downloads to a shell.
     curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-        --connect-timeout 10 --max-time 120 --max-filesize "$3" --output "$2" "$1" 2>/dev/null &&
+        --connect-timeout 10 --max-time "${4:-120}" --max-filesize "$3" --output "$2" "$1" 2>/dev/null &&
         [ "$(wc -c <"$2")" -le "$3" ]
 }
 tt_update_version() {
@@ -38,7 +38,7 @@ tt_update_check() (
     flock -u 9 || return 1
     work=$(mktemp -d "$TT_RUN/.client-check.XXXXXX") || return 1
     trap 'rm -rf "$work"' EXIT HUP INT TERM
-    tt_update_fetch "$TT_RELEASE_API?per_page=100" "$work/releases.json" 4194304 || return 1
+    tt_update_fetch "$TT_RELEASE_API?per_page=100" "$work/releases.json" 4194304 30 || return 1
     jq -e 'type=="array"' "$work/releases.json" >/dev/null 2>&1 || return 1
     jq --arg channel "$channel" -f "$TT_BASE/share/client-releases.jq" "$work/releases.json" >"$work/selected.json" || return 1
     tt_lock && [ "$channel" = "$(tt_update_get_channel)" ] || return 1

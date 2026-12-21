@@ -54,6 +54,7 @@ tt_preflight() {
     tt_selective_offload_supported || {
         tt_start_failure offload_unavailable 'firmware needs IPv4/IPv6 SKIPLOG and per-interface flow cache control'; return 1;
     }
+    tt_router_check || { tt_start_failure router_unavailable 'router transport unavailable or routing conflict'; return 1; }
     tt_ports_check || { tt_start_failure ports_unavailable 'selected LAN ports are unavailable or marking conflicts with another policy'; return 1; }
     tt_ensure_tun
 }
@@ -106,7 +107,7 @@ tt_spawn() {
 }
 tt_start() {
     if type tt_update_recover >/dev/null 2>&1; then tt_update_recover || return 1; fi
-    rm -f "$TT_RUN/retry.json"
+    rm -f "$TT_RUN/retry.json" "$TT_RUN/failover.json" "$TT_RUN/profile-check.json"
     tt_preflight && tt_claim_resources || return 1
     # Remember intent before constructing rules. A failed start is not a silent disable.
     : >"$TT_ENABLED"
@@ -116,12 +117,13 @@ tt_start() {
 tt_pause() {
     [ -f "$TT_ENABLED" ] || return 0
     : >"$TT_PAUSED"
+    rm -f "$TT_RUN/failover.json" "$TT_RUN/profile-check.json"
     tt_stop_process
 }
 tt_disable() {
     # Explicit disable intentionally releases fail-closed policy.
     tt_stop_process && tt_disarm || return 1
-    rm -f "$TT_ENABLED" "$TT_PAUSED"
+    rm -f "$TT_ENABLED" "$TT_PAUSED" "$TT_RUN/failover.json" "$TT_RUN/profile-check.json"
 }
 tt_refresh() {
     [ -f "$TT_ENABLED" ] || return 0
@@ -129,12 +131,14 @@ tt_refresh() {
     # A firewall callback can arrive after firmware removed the previous rules.
     tt_live || return 1
     if type tt_transaction_reconcile >/dev/null 2>&1; then tt_transaction_reconcile || return 1; fi
+    if tt_router_selected "$TT_POLICY" && [ ! -f "$TT_OWNED" ]; then tt_router_prepare "$TT_ENDPOINT" || :; fi
     tt_validate policy "$TT_POLICY" && tt_claim_resources &&
         tt_run_plan guard "$TT_RUNTIME_POLICY" && tt_rpf_loose || return 1
     if type tt_update_recover >/dev/null 2>&1; then tt_update_recover || return 1; fi
     if [ -f "$TT_PAUSED" ]; then tt_stop_process; else tt_retry_client; fi
     TT_REFRESH_RESULT=$?
     if type tt_transaction_reconcile >/dev/null 2>&1; then tt_transaction_reconcile || return 1; fi
+    if type tt_failover_tick >/dev/null 2>&1; then tt_failover_tick || return 1; fi
     return "$TT_REFRESH_RESULT"
 }
 tt_retry_client() {
@@ -144,7 +148,15 @@ tt_retry_client() {
         TT_RETRY_COUNT=$(jq -r '.failures' "$TT_RUN/retry.json") || return 1
         if [ "$(tt_timer_remaining "$TT_RUN/retry.json")" -gt 0 ]; then return 1; fi
     fi
-    if tt_preflight && tt_spawn; then rm -f "$TT_RUN/retry.json"; return 0; fi
+    TT_NEED_PEER_RULES=0
+    if tt_router_selected "$TT_POLICY" && ! tt_router_peer "$TT_ENDPOINT" >/dev/null; then TT_NEED_PEER_RULES=1; fi
+    if tt_preflight; then
+        # A retry may have resolved a peer through the boot DNS exception.
+        # Publish that peer's transport rule before starting the client.
+        if [ "$TT_NEED_PEER_RULES" = 0 ] || tt_run_plan guard "$TT_RUNTIME_POLICY"; then
+            if tt_spawn; then rm -f "$TT_RUN/retry.json"; return 0; fi
+        fi
+    fi
     TT_RETRY_COUNT=$((TT_RETRY_COUNT+1)); [ "$TT_RETRY_COUNT" -le 5 ] || TT_RETRY_COUNT=5
     TT_RETRY_DELAY=60; TT_RETRY_I=1
     while [ "$TT_RETRY_I" -lt "$TT_RETRY_COUNT" ]; do TT_RETRY_DELAY=$((TT_RETRY_DELAY*2)); TT_RETRY_I=$((TT_RETRY_I+1)); done
@@ -245,6 +257,8 @@ tt_status() {
     TT_LAST=none
     [ ! -f "$TT_RUN/last-result" ] || TT_LAST=$(cat "$TT_RUN/last-result")
     TT_STATUS_OPS=$(tt_operations_json) || TT_STATUS_OPS='[]'
+    TT_STATUS_PROFILES=$(tt_profiles_status) || TT_STATUS_PROFILES=null
+    TT_STATUS_MONITOR=$(tt_monitor_status) || TT_STATUS_MONITOR='{}'
     TT_STATUS_TX=null
     if type tt_transaction_state >/dev/null 2>&1; then TT_STATUS_TX=$(tt_transaction_state) || TT_STATUS_TX=null; fi
     TT_STATUS_DETAILS=$(tt_read_status_details) || TT_STATUS_DETAILS='{"available":false,"error":"details_unavailable"}'
@@ -256,12 +270,14 @@ tt_status() {
         --argjson enabled "$TT_ENABLED_JSON" --argjson rx "$TT_RX" --argjson tx "$TT_TX" \
         --argjson policy "$TT_PUBLIC_POLICY" --argjson timestamp "$(date +%s)" \
         --arg revision "$(tt_revision)" --argjson operations "$TT_STATUS_OPS" --argjson transaction "$TT_STATUS_TX" \
+        --argjson profiles "${TT_STATUS_PROFILES:-null}" --argjson monitor "$TT_STATUS_MONITOR" \
         --argjson endpoint "$TT_PUBLIC_ENDPOINT" --argjson metrics "$(tt_process_metrics)" --argjson client_uptime_seconds "$(tt_client_uptime)" \
         '{version:$version,state:$state,hostname:$hostname,enabled:$enabled,process_running:$process_running,
           interface_up:$interface_up,tunnel_addresses:($details.tunnel_addresses//[]),client_updates:($details.client_updates//{}),
           connection_verified:false,client_uptime_seconds:$client_uptime_seconds,traffic_observation:($details.traffic_observation//null),metrics:$metrics,rx_bytes:$rx,tx_bytes:$tx,endpoint:$endpoint,
           policy:$policy,ports:($details.ports//[]),discovered_networks:($details.discovered_networks//[]),network_warnings:($details.network_warnings//[]),
           timestamp:$timestamp,last_result:$last_result,hardware_tested:false,revision:$revision,operations:$operations,
+          profiles:(if $profiles then $profiles+$monitor else null end),
           transaction:$transaction,clients:($details.clients//[]),diagnostics:($details.diagnostics//{}),
           health:{details_ready:$details.available,error:($details.error//"")}}'
 }

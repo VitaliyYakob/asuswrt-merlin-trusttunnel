@@ -57,6 +57,22 @@ tt_spawn() { printf 'spawn\n' >>"$TT_RUN/effects"; }
         self.assertEqual(r.returncode,0,r.stderr)
         return json.loads(r.stdout)
 
+    def test_metadata_lookup_has_a_shorter_deadline_than_installation(self):
+        result = self.shell('''
+tt_live() { return 0; }
+curl() {
+    while [ "$#" -gt 0 ]; do
+        if [ "$1" = --max-time ]; then echo "$2"; return 1; fi
+        shift
+    done
+    return 99
+}
+tt_lock || exit 1
+tt_update_check || :
+tt_update_fetch https://example.invalid "$TT_RUN/unused" 1024 || :
+''')
+        self.assertEqual(result.stdout.splitlines(), ['30', '120'], result.stderr)
+
     def test_stable_ignores_newer_beta_and_nightly(self):
         rows=[release(),release('v1.3.0-beta.1',True,'2026-09-29'),release('v1.3.0-nightly.9',True,'2026-09-30')]
         self.assertEqual(self.select(rows,'stable')['tag'],'v1.1.7')

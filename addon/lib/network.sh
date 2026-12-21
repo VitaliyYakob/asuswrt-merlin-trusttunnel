@@ -7,6 +7,9 @@ tt_claim_resources() {
         cmp -s "$TT_POLICY" "$TT_RUNTIME_POLICY" || { tt_error 'active policy differs from the owned policy'; return 1; }
         return 0
     fi
+    if tt_router_selected "$TT_POLICY"; then
+        tt_router_free || { tt_error 'router OUTPUT namespace occupied'; return 1; }
+    fi
     tt_ports_check || return 1
     # Refuse to take ownership of a populated table, priority, interface or chain.
     TT_ROUTES=$(ip -4 route show table 871 2>/dev/null) || TT_ROUTES=
@@ -55,7 +58,7 @@ tt_rule() {
 }
 tt_run_plan() {
     TT_PLAN_RAW=$(mktemp "$TT_RUN/plan-raw.XXXXXX") || return 1
-    if ! tt_plan "$1" "$2" >"$TT_PLAN_RAW"; then
+    if ! tt_plan "$1" "$2" runtime >"$TT_PLAN_RAW"; then
         rm -f "$TT_PLAN_RAW"; return 1
     fi
     if [ "$1" = guard ] && type tt_observe_traffic >/dev/null 2>&1; then tt_observe_traffic || :; fi
@@ -94,6 +97,7 @@ tt_execute_plan() {
                 done
                 if [ "$TT_PLAN_OK" != 1 ]; then TT_FAILURE_CODE=offload_flush_failed; break; fi;;
             port-clean) if iptables -t mangle -S TTM4_PORT >/dev/null 2>&1; then TT_PLAN_OK=0; break; fi;;
+            router-rule) tt_router_rule "$(printf '%s' "$TT_OP" | jq -r .action)" || { TT_PLAN_OK=0; break; };;
             port-rule) tt_port_rule "$(printf '%s' "$TT_OP" | jq -r .action)" || { TT_PLAN_OK=0; break; };;
             rule) tt_rule "$TT_OP" || { TT_PLAN_OK=0; break; };;
             restore)
@@ -187,6 +191,11 @@ tt_disarm() {
     for TT_CHAIN in TTM6_FWD TTM6_IN; do
         if ip6tables -t filter -S "$TT_CHAIN" >/dev/null 2>&1; then return 1; fi
     done
+    if tt_router_selected "$TT_RUNTIME_POLICY"; then
+        tt_router_free || return 1
+        TT_PEER_FILE=$(tt_router_cache "$TT_ENDPOINT") || return 1
+        rm -f "$TT_PEER_FILE" || return 1
+    fi
     tt_rpf_restore || return 1
     rm -f "$TT_OWNED" "$TT_RUNTIME_POLICY"
 }

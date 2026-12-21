@@ -7,7 +7,7 @@ tt_tunnel_addresses() {
 }
 tt_check_guard_rules() (
     tt_validate policy "$TT_POLICY" && [ -f "$TT_OWNED" ] && cmp -s "$TT_POLICY" "$TT_RUNTIME_POLICY" || return 1
-    plan=$(tt_plan guard "$TT_RUNTIME_POLICY") || return 1
+    plan=$(tt_plan guard "$TT_RUNTIME_POLICY" runtime) || return 1
     # Check every generated firewall rule, not just presence of named chains.
     rules=$(printf '%s' "$plan" | jq -c '.[]|select(.op=="restore")') || return 1
     while IFS= read -r rule; do
@@ -28,13 +28,21 @@ EOF
     if jq -e '((.ports//[])|length)>0' "$TT_RUNTIME_POLICY" >/dev/null; then tt_ports_integrity || return 1; fi
     [ "$(tt_guard_state)" = installed_unverified ] || return 1
     ip -4 route show table 871 | grep -Eq '^default dev tt0( |$)' || return 1
+    if tt_router_selected "$TT_RUNTIME_POLICY"; then tt_router_peer "$TT_ENDPOINT" >/dev/null || return 1; fi
     actual=$(ip -4 rule show | awk '{$1=$1; print}') || return 1
     expected=$(printf '%s' "$plan" | jq -r '.[]|select(.op=="rule")|"\(.priority): from \((.source|sub("/32$";""))) iif \(.interface) lookup \(.table)"')
+    [ -n "$expected" ] || return 0
     while IFS= read -r line; do printf '%s\n' "$actual" | grep -Fxq "$line" || return 1; done <<EOF
 $expected
 EOF
 )
 tt_packet_snapshot() {
+    if tt_router_selected "$TT_RUNTIME_POLICY"; then
+        # TUN counts local and forwarded packets once, including a mixed policy.
+        jq -n --argjson sent "$(cat "$TT_SYS/class/net/tt0/statistics/tx_packets")" \
+            --argjson received "$(cat "$TT_SYS/class/net/tt0/statistics/rx_packets")" '{sent:$sent,received:$received}'
+        return $?
+    fi
     TT_PACKETS=$(iptables -t filter -n -v -x -L TTM4_FWD 2>/dev/null) || return 1
     printf '%s\n' "$TT_PACKETS" |
         awk '$3=="ACCEPT" && $7=="tt0" {tx+=$1} $3=="ACCEPT" && $6=="tt0" {rx+=$1} END {printf "{\"sent\":%.0f,\"received\":%.0f}\n",tx,rx}'

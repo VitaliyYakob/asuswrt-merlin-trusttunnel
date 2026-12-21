@@ -3,9 +3,9 @@
 # First-party IPK is pinned here; official CLI is verified independently by setup.
 set -eu
 export PATH="/opt/bin:/opt/sbin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
-VERSION=0.3.1-alpha.19
-IPK=asuswrt-merlin-trusttunnel_0.3.1-alpha.19-1_aarch64-3.10.ipk
-IPK_SHA256=eee06609d4327ebc04aea50f84dc0ea5dc937d444c2d5e44017b212edcb6825c
+VERSION=0.3.1-alpha.29
+IPK=asuswrt-merlin-trusttunnel_0.3.1-alpha.29-1_aarch64-3.10.ipk
+IPK_SHA256=aff38141db233fff3d9c88a07fc6f7d4e076a4dbbf44ee712ec4823f27c17fb1
 [ "${1:-}" = --lab-only ] && [ "$#" -eq 1 ] || {
     echo 'Usage: install-online.sh --lab-only (experimental; installs disabled)' >&2; exit 2;
 }

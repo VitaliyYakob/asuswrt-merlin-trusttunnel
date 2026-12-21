@@ -7,15 +7,15 @@ const root=path.resolve(__dirname,'..'),html=fs.readFileSync(path.join(root,'pre
  const browser=await chromium.launch({headless:true}),context=await browser.newContext({offline:true}),page=await context.newPage(),errors=[];
  await context.route('**/*',r=>r.abort());page.on('pageerror',e=>errors.push(String(e)));
  try {
-  await page.setContent(html); await page.getByRole('tab',{name:'Сети',exact:true}).click();
+  await page.setContent(html); await page.getByRole('tab',{name:/^Сети/}).click();
   assert.equal(await page.locator('#ttm-ports input').count(),5);
   assert.equal(await page.locator('#ttm-ports input:checked').count(),0);
   await page.locator('#ttm-ports input[value="eth4"]').check();
   await page.locator('#ttm-ports input[value="eth3"]').check();
   assert.equal(await page.locator('#ttm-ports input:checked').count(),2);
   // Exercise actual policy export, including an exclusive port-only selection.
-  await page.getByRole('button',{name:'Снять выбор',exact:true}).click();
-  await page.getByText('Дополнительно: экспорт для применения по SSH',{exact:true}).click();
+  await page.locator('#ttm-editor .access > summary').click();
+  await page.getByRole('button',{name:'Снять выбор сетей',exact:true}).click();
   const downloadPromise=page.waitForEvent('download');
   await page.getByRole('button',{name:'Скачать политику для SSH',exact:true}).click();
   const download=await downloadPromise,policy=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
@@ -32,7 +32,7 @@ const root=path.resolve(__dirname,'..'),html=fs.readFileSync(path.join(root,'pre
   assert.match(await page.locator('#ttm-auto-traffic').innerText(),/за 60 с: отправлено 10, получено 20/);
   const folder=path.join(root,'build/browser-screenshots');fs.mkdirSync(folder,{recursive:true});
   await page.screenshot({path:path.join(folder,'automatic-traffic.png'),fullPage:true});
-  await page.getByRole('tab',{name:'Сети',exact:true}).click();await page.screenshot({path:path.join(folder,'ports.png'),fullPage:true});
+  await page.getByRole('tab',{name:/^Сети/}).click();await page.screenshot({path:path.join(folder,'ports.png'),fullPage:true});
   await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   assert.deepEqual(errors,[]);console.log('PASS: independent LAN checkboxes, port-only export, all ports, uptime and dated automatic observation; offline');
  }finally{await context.close();await browser.close();}

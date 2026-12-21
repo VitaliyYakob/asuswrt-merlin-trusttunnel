@@ -79,6 +79,12 @@ tt_ui_css_assets() {
         printf '%s\n' "$TT_UI_CSS"
     done
 }
+tt_retire_ui_styles() {
+    # Never remove the previous stylesheet until the new page is published.
+    tt_ui_css_assets | while IFS= read -r asset; do
+        [ "$asset" = "$TT_PUBLIC/trusttunnel.$TT_VERSION.css" ] || rm -f "$asset" || exit 1
+    done
+}
 tt_publish_ui_assets() {
     mkdir -p "$TT_PUBLIC" && chmod 755 "$TT_PUBLIC" || return 1
     cp "$TT_BASE/web/trusttunnel.js" "$TT_BASE/web/connection.js" "$TT_BASE/web/transfer.js" "$TT_BASE/web/trusttunnel.css" "$TT_PUBLIC/" || return 1
@@ -110,6 +116,7 @@ tt_mount_ui() {
     cp "$TT_BASE/trusttunnel_page.asp" "/www/user/$TT_PAGE" || return 1
     chmod 644 "/www/user/$TT_PAGE"
     tt_menu install "$TT_PAGE" || return 1
+    tt_retire_ui_styles || return 1
     printf '%s\n' "$TT_PAGE" >"$TT_RUN/page"
     tt_publish_status
 }

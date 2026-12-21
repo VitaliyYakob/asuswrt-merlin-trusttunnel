@@ -62,7 +62,8 @@ def payload(root: Path) -> dict[str, tuple[bytes, int]]:
         if file.suffix in {'.pyc', '.key', '.pem', '.previous'} or any(
                 part in {'__pycache__', 'config', 'install-backups'} for part in relative.parts):
             raise ValueError(f'Private or generated file refused: {relative}')
-        if file.name in {'endpoint.json', 'client.toml', '.DS_Store', 'trusttunnel_client'}:
+        if file.name in {'endpoint.json', 'profiles.json', 'profile-commit.json', 'old-profiles.json',
+                         'new-profiles.json', 'client.toml', '.DS_Store', 'trusttunnel_client'}:
             raise ValueError(f'Unexpected payload file: {relative}')
         mode = 0o755 if file.suffix == '.sh' or file.name == 'S99trusttunnel' else 0o644
         entries[f'{PREFIX}/{relative.as_posix()}'] = file.read_bytes(), mode

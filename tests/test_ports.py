@@ -43,6 +43,27 @@ tt_ports_check() {{ return 0; }}
         self.assertEqual(set(self.state()['routes']),{'871:32760'})
         calls=[json.loads(l) for l in (self.path/'net/ethernet-calls.jsonl').read_text().splitlines()]
         self.assertTrue(all('--atomic-file' in a for a in calls if any(op in a for op in ('-F','-N','-A','-I','-X','-D'))))
+    def test_router_port_and_guest_rules_coexist_through_refresh(self):
+        self.policy.update(include_router=True,networks=[
+            dict(lan_if='br1',sources=['192.168.50.10/32','192.168.50.11/32'],identity='b'*64)])
+        self.file.write_text(json.dumps(self.policy))
+        r=self.port_execute("""cp "$TT_BASE/../examples/endpoint.example.json" "$TT_ENDPOINT"
+. "$TT_BASE/lib/diagnostics.sh"
+: >"$TT_ENABLED"
+tt_router_prepare "$TT_ENDPOINT" && tt_claim_resources &&
+tt_run_plan guard "$TT_POLICY" && tt_run_plan up "$TT_POLICY" &&
+tt_run_plan guard "$TT_POLICY" && tt_ports_integrity && TT_ROOT= tt_guard_state &&
+iptables -t filter -D FORWARD -j TTM4_FWD && TT_ROOT= tt_guard_state""")
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertEqual(r.stdout.splitlines(), ['installed_unverified','incomplete'])
+        self.assertEqual(sorted(rule[0] for rule in self.state()['rules']),['17100','17101','17132','17133'])
+        self.assertEqual(set(self.state()['routes']),{'871:32760','871:10'})
+        self.assertIn('eth4',self.ethernet()['broute']['TTM_PORTS'][0])
+        r=self.port_execute('tt_disarm')
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertEqual(self.state()['rules'],[])
+        self.assertFalse(any('TTM' in k for k in self.state()['chains']))
+
     def test_pause_retains_classifier_disable_removes_only_owned_resources(self):
         r=self.port_execute('tt_claim_resources && tt_run_plan guard "$TT_POLICY" && tt_run_plan down "$TT_POLICY"')
         self.assertEqual(r.returncode,0,r.stderr);self.assertIn('TTM_PORTS',self.ethernet()['broute'])

@@ -2,14 +2,14 @@
 
 Имя: `VitaliyYakob/asuswrt-merlin-trusttunnel`, основная ветка: `main`. Рабочие ветки имеют префикс `codex/`; конкретную ветку проверяйте перед публикацией. Документ описывает подготовку и публикацию новых версий; workflow создаёт черновик релиза, а его публичный выпуск выполняется по разрешению автора.
 
-Текущий выпуск — [v0.3.1-alpha.19](https://github.com/VitaliyYakob/asuswrt-merlin-trusttunnel/releases/tag/v0.3.1-alpha.19). Результаты проверок файлов и GitHub Actions указаны в [TEST-REPORT.md](TEST-REPORT.md).
+Текущий выпуск — [v0.3.1-alpha.29](https://github.com/VitaliyYakob/asuswrt-merlin-trusttunnel/releases/tag/v0.3.1-alpha.29). Результаты проверок файлов и GitHub Actions указаны в [TEST-REPORT.md](TEST-REPORT.md).
 
 Первый публичный выпуск — [v0.3.1-alpha.10](https://github.com/VitaliyYakob/asuswrt-merlin-trusttunnel/releases/tag/v0.3.1-alpha.10). Обе проверки GitHub Actions, состав архивов, контрольные суммы и анонимное скачивание подтверждены в [TEST-REPORT.md](TEST-REPORT.md). Issues и защита main настроены; опубликованный тег не перезаписывать.
 
 ## До публикации
 
 1. Проверить текущие исходники, Git-историю и состав архивов на секреты. Gitleaks использует общие правила и дополнительное правило буквальных tt://; разрешена только точная опубликованная контрольная сумма исходников flock. Не исключать целые тестовые каталоги.
-2. Выполнить `make test`, `make lint`, `make browser-test`, `make screenshots`, `make package`. Визуально посмотреть снимки; в них должны оставаться только демонстрационные сети и `vpn.example.com`.
+2. Выполнить `make test`, `make lint`, `make browser-test`, `make screenshots`, `make package`. Просмотреть все снимки и убедиться, что на них только демонстрационные сети, устройства и серверы в домене `example.com`.
 3. Проверить номер VERSION, хеш IPK в `install-online.sh` и SHA256SUMS, отсутствие бинарника клиента/частных конфигураций. При несоответствии пересобрать до коммита.
 4. Создать коммит и тег `v<VERSION>`. Все контрольные суммы должны относиться к этому исходному состоянию.
 
@@ -35,12 +35,12 @@
 
 Сборка создаёт manifest.json: версия, архитектура, commit (если доступен Git), признак изменённого дерева, digest исходного содержимого и хеши/размеры трёх файлов поставки. SHA256SUMS также включает manifest. Локальный manifest не подписан.
 
-Запускайте workflow для того же тега, который указан в `release_tag`, например `gh workflow run release.yml --ref v0.3.1-alpha.19 -f release_tag=v0.3.1-alpha.19`. Коммит тега должен совпадать с коммитом запуска. После успешного полного CI workflow повторяет тесты, собирает файлы и добавляет подписанное свидетельство `attestation.bundle.json` к черновику. Проверка IPK из рабочей копии с тегом выполняется командой:
+Запускайте workflow для того же тега, который указан в `release_tag`, например `gh workflow run release.yml --ref v0.3.1-alpha.29 -f release_tag=v0.3.1-alpha.29`. Коммит тега должен совпадать с коммитом запуска. После успешного полного CI workflow повторяет тесты, собирает файлы и добавляет подписанное свидетельство `attestation.bundle.json` к черновику. Проверка IPK из рабочей копии с тегом выполняется командой:
 
 ```sh
-tag=v0.3.1-alpha.19
+tag=v0.3.1-alpha.29
 commit=$(git rev-parse "${tag}^{commit}")
-gh attestation verify asuswrt-merlin-trusttunnel_0.3.1-alpha.19-1_aarch64-3.10.ipk \
+gh attestation verify asuswrt-merlin-trusttunnel_0.3.1-alpha.29-1_aarch64-3.10.ipk \
   --repo VitaliyYakob/asuswrt-merlin-trusttunnel \
   --signer-workflow VitaliyYakob/asuswrt-merlin-trusttunnel/.github/workflows/release.yml \
   --source-ref "refs/tags/$tag" --source-digest "$commit" --signer-digest "$commit" \

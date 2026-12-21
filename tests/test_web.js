@@ -110,7 +110,7 @@ test('16 selected bridges and 32 source rules are the supported maxima', () => {
     assert.equal(policy(rows).networks.length, 16);
     assert.throws(() => policy(rows.concat(row('br16', '10.0.16.1/32'))), /16 сетей/);
     rows[0].sources.push('10.0.0.3/32');
-    assert.throws(() => policy(rows), /32 записей/);
+    assert.throws(() => policy(rows), /32 адресов или подсетей/);
 });
 test('schema two migration preserves selected networks and removes routing DNS', () => {
     const p = {...policy([row('br0', '192.168.10.0/24'), row()]), schema: 2, dns_ipv4: '9.9.9.9'};

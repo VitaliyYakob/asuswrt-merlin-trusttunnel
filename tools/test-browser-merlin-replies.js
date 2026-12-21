@@ -38,6 +38,7 @@ const loginHtml="<HTML><HEAD><script>window.top.location.href='/Main_Login.asp';
         if(url.pathname==='/user1.asp') return route.fulfill({contentType:'text/html',body:document});
         if(url.pathname.endsWith('/status.json')){
             state.timestamp=Math.floor(Date.now()/1000);
+            if(reply==='interrupted' && request.resourceType()==='fetch') return route.abort('failed');
             if(denyStatus && request.resourceType()==='fetch') return route.fulfill({contentType:'text/html',body:loginHtml});
             let operations=state.operations;
             if(reply==='normal' && current && request.resourceType()==='fetch'){
@@ -61,10 +62,13 @@ const loginHtml="<HTML><HEAD><script>window.top.location.href='/Main_Login.asp';
             const action=match[2].startsWith('update_client_')?'update_client':match[2];
             current={id:match[1],action,state:'succeeded',code:'completed'};
             if(reply==='failed') current={...current,state:'failed',code:'update_check_failed'};
-            if(action==='update_client') current.code='confirmation_required';
-            state.operations=reply==='lost'?[old]:[current,old];
+            if(action==='update_client'){
+                current.code='confirmation_required';state.client_updates.trial={remaining_seconds:300};
+            }
+            state.operations=['lost','no-ack','interrupted'].includes(reply)?[old]:[current,old];
+            if (reply==='slow') state.operations=[{...current,state:'running',code:'accepted'}];
             if(reply==='lost') return route.abort('failed');
-            if(action==='check_updates' && current.state==='succeeded'){
+            if(action==='check_updates' && current.state==='succeeded' && !['no-ack','slow','interrupted'].includes(reply)){
                 const time=Math.floor(Date.now()/1000);
                 state.client_updates.last_check={checked_at:time,channel:'stable'};
                 state.client_updates.check={id:'abcdefabcdefabcd',checked_at:time,channel:'stable',state:'available',
@@ -80,8 +84,9 @@ const loginHtml="<HTML><HEAD><script>window.top.location.href='/Main_Login.asp';
     }
     try{
         await page.goto(pageUrl);
+        await page.locator('#ttm-updates > summary').click();
         await check.click();
-        await expectMessage(/^Операция выполнена\.$/);
+        await expectMessage(/^Доступна версия v1\.1\.12\.$/);
         assert.ok(polls>=4,'old ID, mismatched action and running operation cannot confirm completion');
         assert.equal(posts.length,1);
         assert.match(await page.locator('#ttm-client-update').innerText(),/v1\.1\.12/);
@@ -91,6 +96,7 @@ const loginHtml="<HTML><HEAD><script>window.top.location.href='/Main_Login.asp';
 
         for(const denial of [401,403,'login','redirect']){
             await page.reload();
+            await page.locator('#ttm-updates > summary').click();
             reply=denial;
             const sent=posts.length;
             await check.click();
@@ -113,7 +119,7 @@ const loginHtml="<HTML><HEAD><script>window.top.location.href='/Main_Login.asp';
         assert.equal(await check.isDisabled(),true);
         state.operations=[current,old];
         await reconcile.click();
-        await expectMessage(/^Операция выполнена\.$/);
+        await expectMessage(/^Доступна версия v1\.1\.12\.$/);
         assert.equal(posts.length,sent,'reconciliation must only read status, never repeat the command');
 
         reply='lost-session-after-post'; denyStatus=true;
@@ -123,13 +129,56 @@ const loginHtml="<HTML><HEAD><script>window.top.location.href='/Main_Login.asp';
         assert.equal(await check.isDisabled(),true);
         denyStatus=false;
         await reconcile.click();
-        await expectMessage(/^Операция выполнена\.$/);
+        await expectMessage(/^Доступна версия v1\.1\.12\.$/);
         assert.equal(posts.length,sent+1);
 
+        const stuck=page.locator('#ttm-stop-wait');
+        const refreshCount=()=>page.evaluate(()=>performance.getEntriesByType('resource').filter(r=>r.initiatorType==='xmlhttprequest' && r.name.includes('status.json')).length);
+        reply='no-ack';
+        const requests=await refreshCount(), count=posts.length;
+        await check.click();
+        await stuck.waitFor({state:'visible'});
+        assert.equal(await reconcile.isVisible(),false,'no disabled check button while pending');
+        await page.evaluate(()=>window.done_validating());
+        await page.waitForTimeout(5400);
+        assert.equal(await refreshCount(),requests,'no parallel background refresh while polling');
+        await expectMessage(/^ASUSWRT не подтвердил запуск/);
+        assert.equal(await reconcile.isEnabled(),true);
+        await stuck.click();
+        assert.equal(posts.length,count+1);
+        assert.equal(await check.isEnabled(),true);
+
+        reply='interrupted';
+        await check.click();
+        await expectMessage(/^Связь с ASUSWRT прервалась/);
+        assert.equal(await reconcile.isEnabled(),true);
+        await stuck.click();
+        assert.equal(await check.isEnabled(),true);
+
+        reply='slow';
+        await check.click();
+        await page.waitForFunction(()=>document.getElementById('ttm-lookup-info').textContent.includes('Проверяем доступные'));
+        await stuck.click();
+        await expectMessage(/^Ожидание завершено/);
+        await page.waitForFunction(()=>!document.getElementById('ttm-check-updates').disabled);
+        assert.equal(posts.length,count+3,'stopping wait never submits a command');
+        assert.equal(await reconcile.isVisible(),false);
+        state.operations=[old];
+        state.diagnostics.firmware_queue='samba_wait';
+        await page.evaluate(()=>window.done_validating());
+        await page.locator('#ttm-queue-warning').waitFor({state:'visible'});
+        assert.equal(await check.isDisabled(),true);
+        assert.match(await page.locator('#ttm-lookup-info').innerText(),/Samba/);
+        await page.evaluate(()=>window.ttmAction('check_updates'));
+        assert.equal(posts.length,count+3,'a blocked queue must not get a POST');
+        state.diagnostics.firmware_queue='idle';
+        await page.waitForFunction(()=>!document.getElementById('ttm-check-updates').disabled);
+        assert.equal(await page.locator('#ttm-queue-warning').isVisible(),false);
         reply='upgrade-fixture';
         page.once('dialog',dialog=>dialog.accept());
-        await page.getByRole('button',{name:'Обновить CLI',exact:true}).click();
-        await expectMessage(/^Настройки применены временно/);
+        await page.getByRole('button',{name:'Обновить клиент',exact:true}).click();
+        await page.locator('#ttm-client-trial').waitFor({state:'visible'});
+        assert.match(await page.locator('#ttm-client-trial-state').textContent(),/временно/);
         assert.match(posts.at(-1),/_update_client_abcdefabcdefabcd$/);
         assert.equal(page.url(),pageUrl);
         assert.deepEqual(errors,[]);

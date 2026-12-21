@@ -4,6 +4,10 @@ __pycache__/
 build/
 dist/
 endpoint.json
+profiles.json
+profile-commit.json
+old-profiles.json
+new-profiles.json
 client.toml
 *.pem
 *.key

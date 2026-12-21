@@ -42,10 +42,17 @@ tt_ports_check() (
     fi
     # Reserve two mark bits conservatively. Never adopt or rewrite another VPN's marks.
     foreign=$(iptables-save -t mangle 2>/dev/null) || return 1
+    if [ -f "$TT_OWNED" ] && tt_router_selected "$TT_RUNTIME_POLICY"; then
+        foreign=$(printf '%s\n' "$foreign" | grep -v '^-A TTM4_RMARK ') || return 1
+    fi
     if printf '%s\n' "$foreign" | grep '^-A ' | grep -v '^-A TTM4_PORT ' | grep -Eq -- '-j (MARK|CONNMARK)( |$)'; then
         tt_error 'LAN port marking conflicts with another mangle policy'; return 1
     fi
-    if ip -4 rule show | grep -v '^17132:' | grep -q fwmark; then
+    marked=$(ip -4 rule show) || return 1
+    if [ -f "$TT_OWNED" ] && tt_router_selected "$TT_RUNTIME_POLICY"; then
+        marked=$(printf '%s\n' "$marked" | grep -vE '^17133:.*fwmark 0x0?8000000/0x0?8000000 iif lo lookup 871$') || return 1
+    fi
+    if printf '%s\n' "$marked" | grep -v '^17132:' | grep -q fwmark; then
         tt_error 'LAN port marking conflicts with another marked routing policy'; return 1
     fi
     for table in broute nat filter; do
